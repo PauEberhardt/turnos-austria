@@ -48,6 +48,18 @@ def tg_photo(png, caption=""):
     r.raise_for_status()
 
 
+def save_debug_artifacts(page):
+    try:
+        page.screenshot(path="error.png", full_page=True)
+    except Exception:
+        pass
+    try:
+        with open("error.html", "w", encoding="utf-8") as f:
+            f.write(page.content())
+    except Exception:
+        pass
+
+
 # ---------- Navegación ----------
 def pick_option(page, wanted, exact=False):
     """Elige en algún <select> la opción que coincida con `wanted`."""
@@ -90,8 +102,12 @@ def click_button(page, pattern):
     for i in range(btns.count()):
         b = btns.nth(i)
         if b.is_visible() and b.is_enabled():
-            b.click()
-            page.wait_for_load_state("networkidle")
+            b.click(no_wait_after=True)
+            page.wait_for_timeout(5000)
+            try:
+                page.wait_for_load_state("networkidle", timeout=15000)
+            except Exception:
+                pass
             return True
     return False
 
@@ -151,40 +167,3 @@ def main():
         ctx = browser.new_context(locale="es-ES", viewport={"width": 1100, "height": 900})
         page = ctx.new_page()
         page.set_default_timeout(30000)
-        try:
-            page.goto(URL, wait_until="networkidle")
-            if not reach_calendar(page):
-                raise RuntimeError("No pude llegar al calendario de turnos")
-            if TEST_MODE:
-                tg_photo(page.screenshot(full_page=True),
-                         "Prueba: así vio el bot la página final. ¿Es la de Working Holiday / 1 persona?")
-            found = scan(page)
-        except Exception as e:
-            print(f"ERROR: {e}", file=sys.stderr)
-            if TEST_MODE:
-                try:
-                    tg_photo(page.screenshot(full_page=True), f"⚠️ Error en la prueba: {e}")
-                except Exception:
-                    tg_message(f"⚠️ Error en la prueba: {e}")
-            browser.close()
-            sys.exit(1)
-        browser.close()
-
-    if found:
-        for label, png in found[:3]:
-            tg_message(
-                "🎉 ¡Hay turnos disponibles! Working Holiday - Embajada de Austria\n"
-                f"Semana {label}\n\nEntrá ya: {URL}"
-            )
-            tg_photo(png, f"Semana {label}")
-    elif TEST_MODE:
-        tg_message("✅ Bot funcionando: llegué al calendario y por ahora no hay turnos.")
-    else:
-        now = dt.datetime.now(dt.timezone.utc)
-        if now.hour == 12 and now.minute < 5:  # ~9:00 de Argentina
-            tg_message("👀 Sigo revisando todos los días: todavía no hay turnos.")
-        print("Sin turnos por ahora.")
-
-
-if __name__ == "__main__":
-    main()
