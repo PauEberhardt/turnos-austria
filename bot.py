@@ -1,0 +1,190 @@
+#!/usr/bin/env python3
+"""Avisa por Telegram cuando se habilita un turno en appointment.bmeia.gv.at
+(Working Holiday - Embajada de Austria en Buenos Aires)."""
+import os
+import re
+import sys
+import datetime as dt
+
+import requests
+from playwright.sync_api import sync_playwright
+
+URL = "https://appointment.bmeia.gv.at/?fromSpecificInfo=True"
+OFFICE = os.getenv("OFFICE_TEXT", "Buenos Aires")
+SERVICE = os.getenv("SERVICE_TEXT", "Working Holiday")
+PERSONS = os.getenv("PERSONS", "1")
+MAX_WEEKS = int(os.getenv("MAX_WEEKS", "12"))
+TOKEN = os.environ["TELEGRAM_TOKEN"]
+CHAT_ID = os.environ["TELEGRAM_CHAT_ID"]
+TEST_MODE = os.getenv("TEST_MODE", "").lower() in ("1", "true", "yes")
+
+NO_DATES = re.compile(
+    r"no hay fechas disponibles|keine (freien )?termine|no (dates|appointments) available",
+    re.I,
+)
+WEEK = re.compile(r"(\d{2}/\d{2}/\d{4})\s*-\s*(\d{2}/\d{2}/\d{4})")
+NEXT_STEP = re.compile(r"^(?!.*(semana|woche|week))(.*)(siguiente|continuar|next|weiter)", re.I)
+PREV_WEEK = re.compile(r"semana anterior|vorherige woche|previous week", re.I)
+NEXT_WEEK = re.compile(r"semana siguiente|nächste woche|next week", re.I)
+
+
+# ---------- Telegram ----------
+def tg_message(text):
+    r = requests.post(
+        f"https://api.telegram.org/bot{TOKEN}/sendMessage",
+        data={"chat_id": CHAT_ID, "text": text, "disable_web_page_preview": True},
+        timeout=30,
+    )
+    r.raise_for_status()
+
+
+def tg_photo(png, caption=""):
+    r = requests.post(
+        f"https://api.telegram.org/bot{TOKEN}/sendPhoto",
+        data={"chat_id": CHAT_ID, "caption": caption[:1000]},
+        files={"photo": ("pagina.png", png)},
+        timeout=60,
+    )
+    r.raise_for_status()
+
+
+# ---------- Navegación ----------
+def pick_option(page, wanted, exact=False):
+    """Elige en algún <select> la opción que coincida con `wanted`."""
+    for sel in page.locator("select").all():
+        for opt in sel.locator("option").all():
+            label = (opt.inner_text() or "").strip()
+            hit = label.lower() == wanted.lower() if exact else wanted.lower() in label.lower()
+            if hit:
+                value = opt.get_attribute("value")
+                if value is not None:
+                    sel.select_option(value=value)
+                else:
+                    sel.select_option(label=label)
+                return True
+    return False
+
+
+def pick_choice(page, wanted):
+    """Elige un radio/checkbox (o hace click en el texto) que coincida con `wanted`."""
+    pattern = re.compile(re.escape(wanted), re.I)
+    try:
+        loc = page.get_by_label(pattern)
+        if loc.count():
+            loc.first.check()
+            return True
+    except Exception:
+        pass
+    try:
+        loc = page.get_by_text(pattern)
+        if loc.count():
+            loc.first.click()
+            return True
+    except Exception:
+        pass
+    return False
+
+
+def click_button(page, pattern):
+    btns = page.get_by_role("button", name=pattern)
+    for i in range(btns.count()):
+        b = btns.nth(i)
+        if b.is_visible() and b.is_enabled():
+            b.click()
+            page.wait_for_load_state("networkidle")
+            return True
+    return False
+
+
+def on_calendar(page):
+    body = page.inner_text("body")
+    return bool(WEEK.search(body)) or bool(NO_DATES.search(body))
+
+
+def reach_calendar(page):
+    done = {"office": False, "service": False, "persons": False}
+    for _ in range(8):
+        if on_calendar(page):
+            return True
+        if not done["office"]:
+            done["office"] = pick_option(page, OFFICE)
+        if not done["service"]:
+            done["service"] = pick_option(page, SERVICE) or pick_choice(page, SERVICE)
+        if not done["persons"]:
+            done["persons"] = pick_option(page, PERSONS, exact=True)
+        if not click_button(page, NEXT_STEP):
+            return False
+    return on_calendar(page)
+
+
+# ---------- Revisión de semanas ----------
+def week_label(page):
+    m = WEEK.search(page.inner_text("body"))
+    return f"{m.group(1)} - {m.group(2)}" if m else None
+
+
+def check_week(page, found, seen):
+    label = week_label(page)
+    if label is None:
+        raise RuntimeError("No pude leer la semana del calendario (¿cambió la página?)")
+    if label in seen:
+        return
+    seen.add(label)
+    if not NO_DATES.search(page.inner_text("body")):
+        found.append((label, page.screenshot(full_page=True)))
+
+
+def scan(page):
+    found, seen = [], set()
+    check_week(page, found, seen)
+    for direction in (PREV_WEEK, NEXT_WEEK):
+        for _ in range(MAX_WEEKS):
+            if not click_button(page, direction):
+                break
+            check_week(page, found, seen)
+    return found
+
+
+def main():
+    with sync_playwright() as p:
+        browser = p.chromium.launch()
+        ctx = browser.new_context(locale="es-ES", viewport={"width": 1100, "height": 900})
+        page = ctx.new_page()
+        page.set_default_timeout(30000)
+        try:
+            page.goto(URL, wait_until="networkidle")
+            if not reach_calendar(page):
+                raise RuntimeError("No pude llegar al calendario de turnos")
+            if TEST_MODE:
+                tg_photo(page.screenshot(full_page=True),
+                         "Prueba: así vio el bot la página final. ¿Es la de Working Holiday / 1 persona?")
+            found = scan(page)
+        except Exception as e:
+            print(f"ERROR: {e}", file=sys.stderr)
+            if TEST_MODE:
+                try:
+                    tg_photo(page.screenshot(full_page=True), f"⚠️ Error en la prueba: {e}")
+                except Exception:
+                    tg_message(f"⚠️ Error en la prueba: {e}")
+            browser.close()
+            sys.exit(1)
+        browser.close()
+
+    if found:
+        for label, png in found[:3]:
+            tg_message(
+                "🎉 ¡Hay turnos disponibles! Working Holiday - Embajada de Austria\n"
+                f"Semana {label}\n\nEntrá ya: {URL}"
+            )
+            tg_photo(png, f"Semana {label}")
+    elif TEST_MODE:
+        tg_message("✅ Bot funcionando: llegué al calendario y por ahora no hay turnos.")
+    else:
+        now = dt.datetime.now(dt.timezone.utc)
+        if now.hour == 12 and now.minute < 5:  # ~9:00 de Argentina
+            tg_message("👀 Sigo revisando todos los días: todavía no hay turnos.")
+        print("Sin turnos por ahora.")
+
+
+if __name__ == "__main__":
+    main()
