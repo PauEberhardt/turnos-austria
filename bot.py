@@ -68,24 +68,24 @@ def _norm(s):
 def pick_option(page, wanted, exact=False):
     """Elige en algún <select> la opción que coincida con `wanted`."""
     w = _norm(wanted)
-    for sel in page.locator("select").all():
+    office_sel = page.locator("select#Office")
+    selectors = [office_sel.first] if office_sel.count() else list(page.locator("select").all())
+
+    for sel in selectors:
         if sel.get_attribute("id") == "Language":
             continue
         for opt in sel.locator("option").all():
-            label = _norm(opt.inner_text())
+            raw_label = (opt.inner_text() or "").strip()
+            label = _norm(raw_label)
             hit = label == w if exact else (w in label or label in w)
             if hit and label and "por favor seleccione" not in label:
-                raw_label = (opt.inner_text() or "").strip()
-                value = opt.get_attribute("value")
-                if value is not None:
-                    sel.select_option(value=value)
-                else:
-                    sel.select_option(label=raw_label)
+                sel.select_option(label=raw_label)
                 try:
                     sel.dispatch_event("change")
                 except Exception:
                     pass
                 page.wait_for_timeout(1500)
+                print(f"Seleccionado en select: {raw_label}")
                 return True
     return False
 
@@ -139,92 +139,10 @@ def on_calendar(page):
 
 def reach_calendar(page):
     done = {"office": False, "service": False, "persons": False}
-    for _ in range(8):
+    for step in range(10):
         if on_calendar(page):
             return True
         if not done["office"]:
             done["office"] = pick_option(page, OFFICE)
         if not done["service"]:
-            done["service"] = pick_option(page, SERVICE) or pick_choice(page, SERVICE)
-        if not done["persons"]:
-            done["persons"] = pick_option(page, PERSONS, exact=True)
-        if not click_button(page, NEXT_STEP):
-            return False
-    return on_calendar(page)
-
-
-# ---------- Revisión de semanas ----------
-def week_label(page):
-    m = WEEK.search(page.inner_text("body"))
-    return f"{m.group(1)} - {m.group(2)}" if m else None
-
-
-def check_week(page, found, seen):
-    label = week_label(page)
-    if label is None:
-        raise RuntimeError("No pude leer la semana del calendario (¿cambió la página?)")
-    if label in seen:
-        return
-    seen.add(label)
-    if not NO_DATES.search(page.inner_text("body")):
-        found.append((label, page.screenshot(full_page=True)))
-
-
-def scan(page):
-    found, seen = [], set()
-    check_week(page, found, seen)
-    for direction in (PREV_WEEK, NEXT_WEEK):
-        for _ in range(MAX_WEEKS):
-            if not click_button(page, direction):
-                break
-            check_week(page, found, seen)
-    return found
-
-
-def main():
-    with sync_playwright() as p:
-        browser = p.chromium.launch()
-        ctx = browser.new_context(locale="es-ES", viewport={"width": 1100, "height": 900})
-        page = ctx.new_page()
-        page.set_default_timeout(30000)
-        try:
-            page.goto(URL, wait_until="domcontentloaded")
-            page.wait_for_timeout(3000)
-            if not reach_calendar(page):
-                save_debug_artifacts(page)
-                raise RuntimeError("No pude llegar al calendario de turnos")
-            if TEST_MODE:
-                print("TEST_MODE activo: enviando captura a Telegram...")
-                tg_photo(
-                    page.screenshot(full_page=True),
-                    "Prueba: así vio el bot la página final. ¿Es la de Working Holiday / 1 persona?",
-                )
-            found = scan(page)
-        except Exception as e:
-            print(f"ERROR: {e}", file=sys.stderr)
-            save_debug_artifacts(page)
-            if TEST_MODE:
-                try:
-                    tg_photo(page.screenshot(full_page=True), f"⚠️ Error en la prueba: {e}")
-                except Exception:
-                    tg_message(f"⚠️ Error en la prueba: {e}")
-            browser.close()
-            sys.exit(1)
-        browser.close()
-
-    if found:
-        for label, png in found[:3]:
-            tg_message(
-                "🎉 ¡Hay turnos disponibles! Working Holiday - Embajada de Austria\n"
-                f"Semana {label}\n\nEntrá ya: {URL}"
-            )
-            tg_photo(png, f"Semana {label}")
-    else:
-        now = dt.datetime.now(dt.timezone.utc)
-        if now.hour == 12 and now.minute < 5:  # ~9:00 de Argentina
-            tg_message("👀 Sigo revisando todos los días: todavía no hay turnos.")
-        print("Sin turnos por ahora.")
-
-
-if __name__ == "__main__":
-    main()
+            done["service"] = pick_option(page, SERVICE
