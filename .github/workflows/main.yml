@@ -26,6 +26,9 @@ jobs:
       - name: Instalar navegador de Playwright
         run: playwright install --with-deps chromium
 
+      - name: Verificar sintaxis de bot.py
+        run: python -m py_compile bot.py
+
       - name: Probar envío a Telegram
         env:
           TELEGRAM_TOKEN: ${{ secrets.TELEGRAM_TOKEN }}
