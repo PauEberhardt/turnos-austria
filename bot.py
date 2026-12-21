@@ -145,4 +145,84 @@ def reach_calendar(page):
         if not done["office"]:
             done["office"] = pick_option(page, OFFICE)
         if not done["service"]:
-            done["service"] = pick_option(page, SERVICE
+            done["service"] = pick_option(page, SERVICE) or pick_choice(page, SERVICE)
+        if not done["persons"]:
+            done["persons"] = pick_option(page, PERSONS, exact=True)
+        clicked = click_button(page, NEXT_STEP)
+        if not clicked:
+            print(f"Paso {step}: sin botón Continuar visible; URL={page.url}")
+            return on_calendar(page)
+        page.wait_for_timeout(1500)
+    return on_calendar(page)
+
+
+# ---------- Revisión de semanas ----------
+def week_label(page):
+    m = WEEK.search(page.inner_text("body"))
+    return f"{m.group(1)} - {m.group(2)}" if m else None
+
+
+def check_week(page, found, seen):
+    label = week_label(page)
+    if label is None:
+        raise RuntimeError("No pude leer la semana del calendario (¿cambió la página?)")
+    if label in seen:
+        return
+    seen.add(label)
+    if not NO_DATES.search(page.inner_text("body")):
+        found.append((label, page.screenshot(full_page=True)))
+
+
+def scan(page):
+    found, seen = [], set()
+    check_week(page, found, seen)
+    for direction in (PREV_WEEK, NEXT_WEEK):
+        for _ in range(MAX_WEEKS):
+            if not click_button(page, direction):
+                break
+            check_week(page, found, seen)
+    return found
+
+
+def main():
+    with sync_playwright() as p:
+        browser = p.chromium.launch()
+        ctx = browser.new_context(locale="es-ES", viewport={"width": 1100, "height": 900})
+        page = ctx.new_page()
+        page.set_default_timeout(30000)
+        try:
+            page.goto(URL, wait_until="domcontentloaded")
+            page.wait_for_timeout(3000)
+            if not reach_calendar(page):
+                save_debug_artifacts(page)
+                raise RuntimeError("No pude llegar al calendario de turnos")
+            if TEST_MODE:
+                print("TEST_MODE activo: enviando captura a Telegram...")
+                tg_photo(
+                    page.screenshot(full_page=True),
+                    "Prueba: así vio el bot la página final. ¿Es la de Working Holiday / 1 persona?",
+                )
+            found = scan(page)
+        except Exception as e:
+            print(f"ERROR: {e}", file=sys.stderr)
+            save_debug_artifacts(page)
+            if TEST_MODE:
+                try:
+                    tg_photo(page.screenshot(full_page=True), f"⚠️ Error en la prueba: {e}")
+                except Exception:
+                    tg_message(f"⚠️ Error en la prueba: {e}")
+            browser.close()
+            sys.exit(1)
+        browser.close()
+
+    if found:
+        for label, png in found[:3]:
+            tg_message(
+                "🎉 ¡Hay turnos disponibles! Working Holiday - Embajada de Austria\n"
+                f"Semana {label}\n\nEntrá ya: {URL}"
+            )
+            tg_photo(png, f"Semana {label}")
+    else:
+        now = dt.datetime.now(dt.timezone.utc)
+        if now.hour == 12 and now.minute < 5:  # ~9:00 de Argentina
+            tg_message("👀
