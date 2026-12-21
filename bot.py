@@ -26,6 +26,7 @@ WEEK = re.compile(r"(\d{2}/\d{2}/\d{4})\s*-\s*(\d{2}/\d{2}/\d{4})")
 NEXT_STEP = re.compile(r"^(?!.*(semana|woche|week))(.*)(siguiente|continuar|next|weiter)", re.I)
 PREV_WEEK = re.compile(r"semana anterior|vorherige woche|previous week", re.I)
 NEXT_WEEK = re.compile(r"semana siguiente|nächste woche|next week", re.I)
+INFO_STEP = re.compile(r"información para|information about|hinweise", re.I)
 
 
 # ---------- Telegram ----------
@@ -111,17 +112,24 @@ def pick_choice(page, wanted):
 
 
 def click_button(page, pattern):
-    targets = list(page.get_by_role("button", name=pattern).all())
+    targets = []
+    targets.extend(page.get_by_role("button", name=pattern).all())
+    targets.extend(page.get_by_role("link", name=pattern).all())
     for inp in page.locator("input[type='submit'], input[type='button']").all():
         val = (inp.get_attribute("value") or "").strip()
         if pattern.search(val):
             targets.append(inp)
+    for el in page.locator("button, a, input[type='submit'], input[type='button']").all():
+        txt = (el.inner_text() or el.get_attribute("value") or "").strip()
+        if pattern.search(txt) and el not in targets:
+            targets.append(el)
 
     for b in targets:
         try:
             if b.is_visible() and b.is_enabled():
+                b.scroll_into_view_if_needed()
                 b.click(no_wait_after=True)
-                page.wait_for_timeout(5000)
+                page.wait_for_timeout(4000)
                 try:
                     page.wait_for_load_state("networkidle", timeout=15000)
                 except Exception:
@@ -134,12 +142,14 @@ def click_button(page, pattern):
 
 def on_calendar(page):
     body = page.inner_text("body")
+    if INFO_STEP.search(body):
+        return False
     return bool(WEEK.search(body)) or bool(NO_DATES.search(body))
 
 
 def reach_calendar(page):
     done = {"office": False, "service": False, "persons": False}
-    for step in range(10):
+    for step in range(12):
         if on_calendar(page):
             return True
         if not done["office"]:
