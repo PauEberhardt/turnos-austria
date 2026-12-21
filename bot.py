@@ -225,7 +225,8 @@ def main():
     else:
         now = dt.datetime.now(dt.timezone.utc)
         if now.hour == 12 and now.minute < 5:  # ~9:00 de Argentina
-            tg_message("\U0001f440 Sin turnos disponibles por ahora (chequeo de las 9:00).")
-            
-    if __name__ == "__main__":
+            tg_message("👀 Sin turnos disponibles por ahora (chequeo de las 9:00).")
+
+
+if __name__ == "__main__":
     main()
