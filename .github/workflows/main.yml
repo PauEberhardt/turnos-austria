@@ -1,4 +1,4 @@
-name: Ejecutar bot de prueba
+name: Monitorear turnos Working Holiday Austria
 
 on:
   workflow_dispatch:
@@ -29,21 +29,11 @@ jobs:
       - name: Verificar sintaxis de bot.py
         run: python -m py_compile bot.py
 
-      - name: Probar envío a Telegram
-        env:
-          TELEGRAM_TOKEN: ${{ secrets.TELEGRAM_TOKEN }}
-          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
-        run: |
-          curl -sS -X POST "https://api.telegram.org/bot${TELEGRAM_TOKEN}/sendMessage" \
-            -d "chat_id=${TELEGRAM_CHAT_ID}" \
-            --data-urlencode "text=Prueba directa desde GitHub Actions"
-          echo ""
-
       - name: Ejecutar Bot
         env:
           TELEGRAM_TOKEN: ${{ secrets.TELEGRAM_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
-          TEST_MODE: "true"
+          TEST_MODE: "false"
         run: python bot.py
 
       - name: Subir captura de error si falla
