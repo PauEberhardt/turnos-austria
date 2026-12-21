@@ -10,7 +10,7 @@ import requests
 from playwright.sync_api import sync_playwright
 
 URL = "https://appointment.bmeia.gv.at/?fromSpecificInfo=True"
-OFFICE = os.getenv("OFFICE_TEXT", "Buenos Aires")
+OFFICE = os.getenv("OFFICE_TEXT", "BUENOS-AIRES")
 SERVICE = os.getenv("SERVICE_TEXT", "Working Holiday")
 PERSONS = os.getenv("PERSONS", "1")
 MAX_WEEKS = int(os.getenv("MAX_WEEKS", "12"))
@@ -61,18 +61,31 @@ def save_debug_artifacts(page):
 
 
 # ---------- Navegación ----------
+def _norm(s):
+    return re.sub(r"[\s_-]+", " ", (s or "").strip().lower())
+
+
 def pick_option(page, wanted, exact=False):
     """Elige en algún <select> la opción que coincida con `wanted`."""
+    w = _norm(wanted)
     for sel in page.locator("select").all():
+        if sel.get_attribute("id") == "Language":
+            continue
         for opt in sel.locator("option").all():
-            label = (opt.inner_text() or "").strip()
-            hit = label.lower() == wanted.lower() if exact else wanted.lower() in label.lower()
-            if hit:
+            label = _norm(opt.inner_text())
+            hit = label == w if exact else (w in label or label in w)
+            if hit and label and "por favor seleccione" not in label:
+                raw_label = (opt.inner_text() or "").strip()
                 value = opt.get_attribute("value")
                 if value is not None:
                     sel.select_option(value=value)
                 else:
-                    sel.select_option(label=label)
+                    sel.select_option(label=raw_label)
+                try:
+                    sel.dispatch_event("change")
+                except Exception:
+                    pass
+                page.wait_for_timeout(1500)
                 return True
     return False
 
@@ -98,17 +111,24 @@ def pick_choice(page, wanted):
 
 
 def click_button(page, pattern):
-    btns = page.get_by_role("button", name=pattern)
-    for i in range(btns.count()):
-        b = btns.nth(i)
-        if b.is_visible() and b.is_enabled():
-            b.click(no_wait_after=True)
-            page.wait_for_timeout(5000)
-            try:
-                page.wait_for_load_state("networkidle", timeout=15000)
-            except Exception:
-                pass
-            return True
+    targets = list(page.get_by_role("button", name=pattern).all())
+    for inp in page.locator("input[type='submit'], input[type='button']").all():
+        val = (inp.get_attribute("value") or "").strip()
+        if pattern.search(val):
+            targets.append(inp)
+
+    for b in targets:
+        try:
+            if b.is_visible() and b.is_enabled():
+                b.click(no_wait_after=True)
+                page.wait_for_timeout(5000)
+                try:
+                    page.wait_for_load_state("networkidle", timeout=15000)
+                except Exception:
+                    pass
+                return True
+        except Exception:
+            continue
     return False
 
 
