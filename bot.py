@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 """Avisa por Telegram cuando se habilita un turno en appointment.bmeia.gv.at
 (Working Holiday - Embajada de Austria en Buenos Aires)."""
+import datetime as dt
 import os
 import re
 import sys
-import datetime as dt
 
 import requests
 from playwright.sync_api import sync_playwright
@@ -167,3 +167,44 @@ def main():
         ctx = browser.new_context(locale="es-ES", viewport={"width": 1100, "height": 900})
         page = ctx.new_page()
         page.set_default_timeout(30000)
+        try:
+            page.goto(URL, wait_until="domcontentloaded")
+            page.wait_for_timeout(3000)
+            if not reach_calendar(page):
+                save_debug_artifacts(page)
+                raise RuntimeError("No pude llegar al calendario de turnos")
+            if TEST_MODE:
+                print("TEST_MODE activo: enviando captura a Telegram...")
+                tg_photo(
+                    page.screenshot(full_page=True),
+                    "Prueba: así vio el bot la página final. ¿Es la de Working Holiday / 1 persona?",
+                )
+            found = scan(page)
+        except Exception as e:
+            print(f"ERROR: {e}", file=sys.stderr)
+            save_debug_artifacts(page)
+            if TEST_MODE:
+                try:
+                    tg_photo(page.screenshot(full_page=True), f"⚠️ Error en la prueba: {e}")
+                except Exception:
+                    tg_message(f"⚠️ Error en la prueba: {e}")
+            browser.close()
+            sys.exit(1)
+        browser.close()
+
+    if found:
+        for label, png in found[:3]:
+            tg_message(
+                "🎉 ¡Hay turnos disponibles! Working Holiday - Embajada de Austria\n"
+                f"Semana {label}\n\nEntrá ya: {URL}"
+            )
+            tg_photo(png, f"Semana {label}")
+    else:
+        now = dt.datetime.now(dt.timezone.utc)
+        if now.hour == 12 and now.minute < 5:  # ~9:00 de Argentina
+            tg_message("👀 Sigo revisando todos los días: todavía no hay turnos.")
+        print("Sin turnos por ahora.")
+
+
+if __name__ == "__main__":
+    main()
